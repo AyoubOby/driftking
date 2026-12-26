@@ -1,0 +1,33 @@
+{
+  "name": "drift-king",
+  "productName": "Drift King",
+  "version": "1.1.0",
+  "description": "Drift King racing game",
+  "author": "ayoub_0by",
+  "main": "main.js",
+  "scripts": {
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.driftking.game",
+    "files": [
+      "main.js",
+      "index.html",
+      "icon.png"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "artifactName": "DriftKing-Setup.${ext}"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.6.2"
+  }
+}
