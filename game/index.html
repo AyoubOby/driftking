@@ -99,6 +99,16 @@ input[type=password]{font:600 15px var(--body);color:var(--fg);background:var(--
 .warn{color:#ff8078}
 @media (max-height:500px){h1{font-size:34px}h1 span{display:inline;padding-left:.25em}.menu button{padding:8px;font-size:15px}.go{font-size:18px;padding:9px 24px}.badge{width:28px;height:28px;font-size:14px}}
 @media (prefers-reduced-motion:reduce){button{transition:none}}
+.pw{display:flex;gap:8px;flex:none}.pw input{flex:1;min-width:0}
+.eye{flex:none;width:48px;display:grid;place-items:center;padding:0}
+.box{display:flex;flex-direction:column;gap:8px;background:#ffffff0a;border:1px solid #f5f3ee1f;border-radius:8px;padding:10px;flex:none}
+.box h3{margin:0;color:var(--mute)}
+.tabs,.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;flex:none}
+.tabs button[aria-pressed="true"],.modes button[aria-pressed="true"]{background:var(--hot);color:#161200;border-color:var(--hot)}
+.modes button{display:flex;flex-direction:column;gap:3px;padding:10px 6px}.modes small{font:400 11px var(--body);opacity:.8}.panel[data-screen^=maps] .card canvas{max-width:80px}
+.foot{position:sticky;bottom:-10px;margin-bottom:-10px;display:flex;flex-direction:column;background:var(--bg);padding:8px 0;flex:none;z-index:2}
+.panel[data-screen^=garage],.panel[data-screen^=maps]{width:min(440px,56%)}
+.panel[data-screen^=garage] .grid,.panel[data-screen^=maps] .grid{grid-template-columns:1fr 1fr}
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Russo+One&family=Inter:wght@400;600&display=swap">
 <canvas id="game"></canvas>
@@ -515,10 +525,6 @@ function editPads(){
   });
   document.body.append(bar);
 }
-function contact(){
-  const url='https://www.instagram.com/ayoub_0by/';
-  if(location.protocol==='file:')location.href=url;else window.open(url,'_blank','noopener');
-}
 function applySettings(){
   rebind();
   const t=TIMES[data.time]||TIMES.Sunset;
@@ -572,6 +578,24 @@ function trackIcon(m){
 let picked=null,notice='';
 const badge=n=>el('span',{class:'badge','aria-hidden':'true'},[...n][0]||'?');
 const pinBox=label=>el('input',{type:'password',inputmode:'numeric',maxlength:4,placeholder:label,'aria-label':label,autocomplete:'off'});
+const EYE='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+function pwBox(label,fn){
+  const input=onEnter(el('input',{type:'password',maxlength:20,placeholder:label,'aria-label':label,autocomplete:'off',autocapitalize:'off',spellcheck:'false'}),fn);
+  const eye=el('button',{type:'button',class:'eye'});
+  const draw=()=>{const on=input.type==='text';eye.innerHTML=EYE+(on?'<path d="M3 3l18 18"/>':'')+'</svg>';eye.setAttribute('aria-label',on?'Hide password':'Show password')};
+  eye.onclick=()=>{input.type=input.type==='text'?'password':'text';draw()};draw();
+  return {input,row:el('div',{class:'pw'},input,eye)};
+}
+const badName=(name,id)=>!name?'Type a user name.':accounts.some(a=>a.id!==id&&a.name.toLowerCase()===name.toLowerCase())?'That name is already taken on this device.':'';
+const badPw=p=>p&&p.length<4?'The password needs at least 4 characters.':'';
+function saveAccount(name,old,next,remove){
+  name=name.trim().slice(0,16);
+  notice=badName(name,account.id)||(account.pin!==null&&(next||remove)&&pinHash(account.id,old)!==account.pin?'Current password is wrong.':'')||badPw(next);
+  if(notice)return render();
+  account.name=data.name=name;
+  if(remove)account.pin=null;else if(next)account.pin=pinHash(account.id,next);
+  save('driftking.accounts',accounts);persist();notice='Saved.';render();
+}
 const onEnter=(input,fn)=>{input.onkeydown=e=>{if(e.key==='Enter')fn()};return input};
 function signIn(a){
   Object.keys(data).forEach(k=>delete data[k]);
@@ -581,7 +605,7 @@ function signIn(a){
 }
 function createAccount(name,pin){
   name=name.trim().slice(0,16);
-  notice=!name?'Type a name for this player.':accounts.some(a=>a.name.toLowerCase()===name.toLowerCase())?'That name is already taken on this device.':pin&&!/^\d{4}$/.test(pin)?'The PIN must be 4 digits, or left empty.':'';
+  notice=badName(name)||badPw(pin);
   if(notice)return render();
   const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6),a={id,name,pin:pin?pinHash(id,pin):null};
   const first=!accounts.length;
@@ -612,15 +636,15 @@ const SCREENS={
     return [title(),el('h3',{},'Who is playing?'),
       ...accounts.map(a=>{
         const b=btn('',()=>{if(a.pin===null)return signIn(a);picked={a,del:false};notice='';go('pin')},'player');
-        b.append(badge(a.name),el('span',{},a.name),el('small',{},a.pin===null?'':'PIN'));return b;
+        b.append(badge(a.name),el('span',{},a.name),el('small',{},a.pin===null?'':'Password'));return b;
       }),
       el('div',{class:'menu'},btn('New player',()=>{notice='';go('newPlayer')}),btn('Remove a player',()=>{notice='';go('remove')}),exitBtn())];
   },
   newPlayer(){
     let name,pin;const make=()=>createAccount(name.value,pin.value);
-    name=onEnter(el('input',{type:'text',maxlength:16,placeholder:'Player name','aria-label':'Player name'}),make);
-    pin=onEnter(pinBox('4-digit PIN (optional)'),make);
-    return [title(),el('h3',{},'Create your account'),name,pin,notice&&el('p',{class:'warn'},notice),
+    name=onEnter(el('input',{type:'text',maxlength:16,placeholder:'User name','aria-label':'User name'}),make);
+    const pw=pwBox('Password (optional)',make);pin=pw.input;
+    return [title(),el('h3',{},'Create your account'),name,pw.row,notice&&el('p',{class:'warn'},notice),
       el('p',{},'Cars, money, best scores and settings are saved to this account on this device.'),
       btn('Create account',make,'go'),
       el('div',{class:'menu'},accounts.length?btn('Back',()=>{notice='';go('players')}):null,exitBtn())];
@@ -637,15 +661,26 @@ const SCREENS={
       if(a.pin!==null&&pinHash(a.id,pin.value)!==a.pin){notice='Wrong PIN. Try again.';return render()}
       del?removeAccount(a):signIn(a);
     };
-    if(a.pin!==null)pin=onEnter(pinBox('PIN'),ok);
+    let pw=null;if(a.pin!==null){pw=pwBox('Password',ok);pin=pw.input}
     return [el('h2',{},(del?'Delete ':'Hi, ')+a.name),
       del&&el('p',{class:'warn'},'This erases their cars, money and best scores. It cannot be undone.'),
-      pin&&el('h3',{},'Enter your PIN'),pin,notice&&el('p',{class:'warn'},notice),
+      pw&&el('h3',{},'Enter your password'),pw&&pw.row,notice&&el('p',{class:'warn'},notice),
       btn(del?'Delete account':'Sign in',ok,'go'),btn('Cancel',()=>{notice='';go('players')})];
+  },
+  account(){
+    const name=el('input',{type:'text',maxlength:16,value:data.name,'aria-label':'User name'});
+    let old,next;const go_=remove=>saveAccount(name.value,old?old.input.value:'',next.input.value,remove);
+    if(account.pin!==null)old=pwBox('Current password',()=>go_());
+    next=pwBox(account.pin===null?'Add a password (optional)':'New password (empty = keep)',()=>go_());
+    return [header('My account'),
+      el('div',{class:'box'},el('h3',{},'User name'),name),
+      el('div',{class:'box'},el('h3',{},'Password'),old&&old.row,next.row,old&&btn('Remove password',()=>go_(true))),
+      notice&&el('p',{class:'warn',role:'status'},notice),
+      btn('Save changes',()=>go_(),'go'),btn('Switch player',signOut)];
   },
   main(){
     const c=CARS[data.car],m=MAPS[data.map];
-    return [el('div',{class:'who'},badge(data.name),el('span',{class:'name'},data.name,wallet()),btn('Switch player',signOut)),
+    return [el('div',{class:'who'},badge(data.name),el('span',{class:'name'},data.name,wallet()),btn('Account',()=>{notice='';go('account')})),
       title(),el('p',{},c.name+' · '+m.name+' · best '+(data.best[m.id]||0).toLocaleString()),
       updateBtn(),
       btn('Play',()=>go('maps'),'go'),
@@ -666,12 +701,13 @@ const SCREENS={
       buildCar(CARS[i],trial?{...m,[trial.k]:trial.v}:m);persist();render();
     };
     const tag=(label,p)=>p?label+' · $'+fmt(p):label;
+    const box=(title,...kids)=>el('div',{class:'box'},el('h3',{},title),...kids);
     const opts=(k,items,labels)=>el('div',{class:'row'},...items.map((v,n)=>btn(tag(labels?labels[n]:v,priceOf(i,k,v)),()=>pick(k)(v),'opt',cur(k)===v)));
-    const opt=(title,k,items)=>[el('h3',{},title),opts(k,items)];
-    const col=(title,k,items,custom)=>[el('h3',{},title+' · $'+fmt(PRICE[k])+' each'),
+    const opt=(title,k,items)=>[box(title,opts(k,items))];
+    const col=(title,k,items,custom)=>[box(title+' · $'+fmt(PRICE[k])+' each',
       el('div',{class:'row'},...items.map(c=>{const b=btn(c==='none'?'✕':'',()=>pick(k)(c),'sw'+(priceOf(i,k,c)?' locked':''),cur(k)===c);if(c!=='none')b.style.background=c;b.setAttribute('aria-label',c==='none'?'Off':'Colour '+c);return b}),
-        custom&&el('input',{type:'color',value:cur(k)==='none'?'#ffffff':cur(k),'aria-label':'Pick any colour',onchange:e=>pick(k)(e.target.value)}))];
-    const tune=(title,k)=>[el('h3',{},title),opts(k,[0,1,2,3],['Stock','Stage 1','Stage 2','Stage 3'])];
+        custom&&el('input',{type:'color',value:cur(k)==='none'?'#ffffff':cur(k),'aria-label':'Pick any colour',onchange:e=>pick(k)(e.target.value)})))];
+    const tune=(title,k)=>[box(title,opts(k,[0,1,2,3],['Stock','Stage 1','Stage 2','Stage 3']))];
     const tabs={
       Cars:()=>[el('div',{class:'grid'},...CARS.map((c,k)=>{
         const has=data.own.cars.includes(k);
@@ -685,26 +721,27 @@ const SCREENS={
     };
     const buyCar=()=>{if(pay(CAR_PRICE[i])){data.own.cars.push(i);data.car=i;persist();render()}};
     const buyMod=()=>{const t=trial;if(pay(t.price)){owned(i,t.k,m[t.k]);owned(i,t.k,t.v);m[t.k]=t.v;trial=null;persist();render()}};
-    return [header('Garage'),el('p',{},CARS[i].name+' · '+CARS[i].type),statBars(i),
-      !mine&&buyBtn(CAR_PRICE[i],buyCar),
-      trial&&el('div',{class:'stack'},el('p',{},'Previewing. Buy it to keep it.'),buyBtn(trial.price,buyMod)),
-      mine&&el('div',{class:'row'},...Object.keys(tabs).map(t=>btn(t,()=>{garageTab=t;render()},'opt',garageTab===t))),
+    return [header('Garage'),
+      el('div',{class:'box'},el('h3',{},CARS[i].name+' · '+CARS[i].type),statBars(i)),
+      mine&&el('div',{class:'tabs'},...Object.keys(tabs).map(t=>btn(t,()=>{garageTab=t;render()},'opt',garageTab===t))),
       el('div',{class:'stack'},...tabs[mine?garageTab:'Cars']()),
-      mine&&btn('Drive',()=>go('maps'),'go')];
+      el('div',{class:'foot'},...(!mine?[buyBtn(CAR_PRICE[i],buyCar)]:trial?[el('p',{},'Previewing. Buy it to keep it.'),buyBtn(trial.price,buyMod)]:[btn('Drive',()=>go('maps'),'go')]))];
   },
   maps(){
     const sel=mapView??data.map,open=data.own.maps.includes(sel);
-    const modes={'Score attack':'attack','Race':'race','Free drift':'free'};
-    return [header('Choose a map'),el('div',{class:'grid'},...MAPS.map((m,i)=>{
+    const modes=[['attack','Score attack','Beat the clock'],['race','Race','Beat rivals'],['free','Free drift','No limits']];
+    const box=(title,...kids)=>el('div',{class:'box'},el('h3',{},title),...kids),race=data.mode==='race';
+    return [header('Race setup'),
+      el('h3',{},'1. Mode'),el('div',{class:'modes'},...modes.map(([k,label,note])=>{const b=btn(label,()=>{data.mode=k;persist();render()},'opt',data.mode===k);b.append(el('small',{},note));return b})),
+      el('h3',{},'2. Map'),el('div',{class:'grid'},...MAPS.map((m,i)=>{
         const has=data.own.maps.includes(i);
         const b=btn('',()=>{mapView=i;if(has){data.map=i;persist()}buildMap(m);place(0);render()},'card',sel===i);
         b.append(trackIcon(m),m.name,el('small',{},m.note),el('small',{class:has?'':'price'},has?'Best '+fmt(data.best[m.id]||0):'$ '+fmt(MAP_PRICE[i])));return b;
       })),
-      el('h3',{},'Time of day'),choice(Object.keys(TIMES),data.time,v=>{data.time=v;applySettings()}),
-      el('h3',{},'Mode'),choice(Object.keys(modes),Object.keys(modes).find(k=>modes[k]===data.mode),v=>data.mode=modes[v]),
-      data.mode==='race'&&el('h3',{},'Opponents'),data.mode==='race'&&choice(['Easy','Normal','Hard'],data.level,v=>data.level=v),
-      data.mode==='race'&&el('h3',{},'Laps'),data.mode==='race'&&choice([1,3,5],data.laps,v=>data.laps=v),
-      open?btn('Start',()=>start(data.mode),'go'):buyBtn(MAP_PRICE[sel],()=>{if(pay(MAP_PRICE[sel])){data.own.maps.push(sel);data.map=sel;persist();render()}})];
+      el('h3',{},'3. Conditions'),box('Time of day',choice(Object.keys(TIMES),data.time,v=>{data.time=v;applySettings()})),
+      race&&box('Opponents',choice(['Easy','Normal','Hard'],data.level,v=>data.level=v)),
+      race&&box('Laps',choice([1,3,5],data.laps,v=>data.laps=v)),
+      el('div',{class:'foot'},open?btn('Start',()=>start(data.mode),'go'):buyBtn(MAP_PRICE[sel],()=>{if(pay(MAP_PRICE[sel])){data.own.maps.push(sel);data.map=sel;persist();render()}}))];
   },
   online(){
     if(!net.api)return [header('Online'),el('p',{},net.status),
@@ -741,7 +778,6 @@ const SCREENS={
         el('p',{},'F11: full screen. Gamepad: RT gas, LT brake, left stick steer, A nitro, X or B drift, Y camera, Back reset, Start pause.')]
       :[el('h3',{},'Touch buttons'),range('Button size','size',70,130),pick('Layout','side',['Normal','Swapped']),
       btn('Move and resize buttons',editPads,'big')]),
-      btn('Contact support: Instagram @ayoub_0by',contact,'big'),
       btn('Toggle full screen',()=>{document.fullscreenElement?document.exitFullscreen():fullscreen()}),
       PC&&btn('Exit game',()=>window.close(),'big'),
       btn('Restore default settings',()=>{Object.assign(S,DEFSET);persist();applySettings();render()})];
@@ -764,7 +800,7 @@ function go(name){
   screenName=name;
   if(['main','maps','garage','howto'].includes(name)&&MAP_!==MAPS[data.map]){buildMap(MAPS[data.map]);place(0)}
   if(name==='results'||name==='over')$('play').hidden=true;
-  if(['players','newPlayer','remove','pin','main','maps','garage','howto','online'].includes(name)||(name==='settings'&&setBack==='main')){
+  if(['players','newPlayer','remove','pin','main','maps','garage','howto','online','account'].includes(name)||(name==='settings'&&setBack==='main')){
     if(state!=='menu'){state='menu';clearRacers();place(0);car.rotation.set(0,0,0);body.rotation.set(0,0,0);wheels.forEach(w=>w.pivot.rotation.y=0);flames.forEach(f=>f.visible=false)}
     $('play').hidden=true;
   }
