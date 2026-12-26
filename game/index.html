@@ -109,6 +109,11 @@ input[type=password]{font:600 15px var(--body);color:var(--fg);background:var(--
 .foot{position:sticky;bottom:-10px;margin-bottom:-10px;display:flex;flex-direction:column;background:var(--bg);padding:8px 0;flex:none;z-index:2}
 .panel[data-screen^=garage],.panel[data-screen^=maps]{width:min(440px,56%)}
 .panel[data-screen^=garage] .grid,.panel[data-screen^=maps] .grid{grid-template-columns:1fr 1fr}
+#chat{position:fixed;top:30%;right:calc(8px + env(safe-area-inset-right,0px));width:min(240px,34vw);z-index:30;display:flex;flex-direction:column;gap:5px;font:600 13px var(--body);color:var(--fg)}
+#chat[hidden],#chat form[hidden]{display:none}
+#chat .log{display:flex;flex-direction:column;gap:3px;max-height:96px;overflow:auto}
+#chat .log div{background:var(--panel);border-radius:4px;padding:3px 8px;overflow-wrap:anywhere}#chat b{color:var(--hot)}
+#chat form{display:flex;gap:5px}#chat input{flex:1;min-width:0}#chat button{padding:5px 12px}#chat .tog{align-self:center}
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Russo+One&family=Inter:wght@400;600&display=swap">
 <canvas id="game"></canvas>
@@ -450,6 +455,7 @@ function makeData(stored){
   d.money=Number.isFinite(stored.money)?stored.money:1500;
   d.own=stored.own||{cars:[0,1],maps:[0],mods:{}};
   d.name=stored.name||'Driver';
+  d.gifts=Array.isArray(stored.gifts)?stored.gifts:[];
   d.laps=stored.laps||3;d.level=stored.level||'Normal';
   if(!d.own.cars.includes(d.car))d.car=0;
   if(!d.own.maps.includes(d.map))d.map=0;
@@ -461,8 +467,29 @@ function oldSave(){
   if(!s.best&&old)s.best={forest:old};
   return s;
 }
-const data=makeData(accounts.length?{}:oldSave());
-const persist=()=>{if(account)save(saveKey(account.id),data)};
+const data=makeData({});
+let raw={},saveTimer=0,cloudNote='';
+async function rpc(fn,body,keep){
+  const r=await fetch('https://'+new URL(SUPA.url).host+'/rest/v1/rpc/'+fn,{method:'POST',keepalive:!!keep,headers:{apikey:SUPA.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok)throw new Error(r.status);
+  return r.json();
+}
+function persist(){
+  if(!account)return;
+  save('driftking.cloud',{name:account.name,data:{...raw,...data},dirty:true});
+  clearTimeout(saveTimer);saveTimer=setTimeout(push,1500);
+}
+async function push(keep){
+  const c=load('driftking.cloud',null),token=load('driftking.token',null);
+  if(!c||!c.dirty||!token)return;
+  try{
+    const r=await rpc('dk_save',{p_token:token,p_data:c.data},keep);
+    if(r.error)throw new Error(r.error);
+    if(JSON.stringify(load('driftking.cloud',null))===JSON.stringify(c))save('driftking.cloud',{...c,dirty:false});
+    cloudNote='Saved online.';
+  }catch(e){cloudNote='Not saved online yet. It will retry.';clearTimeout(saveTimer);saveTimer=setTimeout(push,20000)}
+}
+addEventListener('pagehide',()=>push(true));
 const CAR_PRICE=[0,0,6000,30000,9000,5000,10000,14000,18000,22000,50000,12000];
 const MAP_PRICE=[0,4000,8000,12000,16000];
 const fmt=n=>Math.round(n).toLocaleString('en-US');
@@ -586,39 +613,73 @@ function pwBox(label,fn){
   eye.onclick=()=>{input.type=input.type==='text'?'password':'text';draw()};draw();
   return {input,row:el('div',{class:'pw'},input,eye)};
 }
-const badName=(name,id)=>!name?'Type a user name.':accounts.some(a=>a.id!==id&&a.name.toLowerCase()===name.toLowerCase())?'That name is already taken on this device.':'';
-const badPw=p=>p&&p.length<4?'The password needs at least 4 characters.':'';
-function saveAccount(name,old,next,remove){
-  name=name.trim().slice(0,16);
-  notice=badName(name,account.id)||(account.pin!==null&&(next||remove)&&pinHash(account.id,old)!==account.pin?'Current password is wrong.':'')||badPw(next);
-  if(notice)return render();
-  account.name=data.name=name;
-  if(remove)account.pin=null;else if(next)account.pin=pinHash(account.id,next);
-  save('driftking.accounts',accounts);persist();notice='Saved.';render();
-}
 const onEnter=(input,fn)=>{input.onkeydown=e=>{if(e.key==='Enter')fn()};return input};
-function signIn(a){
-  Object.keys(data).forEach(k=>delete data[k]);
-  Object.assign(data,makeData(load(saveKey(a.id),{})));
-  data.name=a.name;account=a;S=data.set;picked=null;notice='';view=null;trial=null;mapView=null;garageTab='Cars';
-  persist();applySettings();buildMap(MAPS[data.map]);refreshCar();place(0);go('main');
+let busy=false;
+function enter(name,cloud){
+  cloud=cloud&&typeof cloud==='object'?cloud:{};
+  // never overwrite a save this version cannot read
+  if(Object.keys(cloud).length&&cloud.money===undefined&&!cloud.own){notice='This account was saved by another version and cannot be opened yet. Nothing was changed.';return go('signIn')}
+  raw=cloud;Object.keys(data).forEach(k=>delete data[k]);
+  Object.assign(data,makeData(cloud));
+  data.name=name;account={name};S=data.set;notice='';view=null;trial=null;mapView=null;garageTab='Cars';
+  applySettings();buildMap(MAPS[data.map]);refreshCar();place(0);go('main');
 }
-function createAccount(name,pin){
-  name=name.trim().slice(0,16);
-  notice=badName(name)||badPw(pin);
-  if(notice)return render();
-  const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6),a={id,name,pin:pin?pinHash(id,pin):null};
-  const first=!accounts.length;
-  save(saveKey(id),makeData(first?oldSave():{}));
-  accounts.push(a);save('driftking.accounts',accounts);
-  if(first&&load(saveKey(id),null))try{localStorage.removeItem('driftking.v2');localStorage.removeItem('driftking.best')}catch(e){}
-  signIn(a);
+// progress made with the old on-device accounts moves into the first new online account
+function deviceSave(name){
+  if(load('driftking.moved',false))return null;
+  const a=accounts.find(x=>x.name.toLowerCase()===name.toLowerCase())||accounts[0];
+  return a?load(saveKey(a.id),null):load('driftking.v2',null);
 }
-function signOut(){if(net.room)leaveRoom();persist();account=null;picked=null;notice='';go('players')}
-function removeAccount(a){
-  accounts=accounts.filter(x=>x.id!==a.id);save('driftking.accounts',accounts);
-  try{localStorage.removeItem(saveKey(a.id))}catch(e){}
-  picked=null;notice='';go('players');
+async function auth(fn,name,pass){
+  if(busy)return;
+  busy=true;notice='Connecting…';render();
+  try{
+    const r=await rpc(fn,{p_name:name.trim(),p_pass:pass});
+    if(r.error){notice=r.error}
+    else{
+      save('driftking.token',r.token);
+      let cloud=r.data;
+      const old=fn==='dk_signup'&&deviceSave(r.name);
+      if(old){cloud=makeData(old);save('driftking.moved',true)}
+      save('driftking.cloud',{name:r.name,data:cloud,dirty:!!old});
+      busy=false;enter(r.name,cloud);if(old)push();return;
+    }
+  }catch(e){notice='No connection to the server. Check your internet.'}
+  busy=false;render();
+}
+async function resume(){
+  const token=load('driftking.token',null),c=load('driftking.cloud',null);
+  if(!token)return;
+  notice='Signing you in…';render();
+  try{
+    if(c&&c.dirty)await push();
+    const r=await rpc('dk_load',{p_token:token});
+    if(account)return;
+    if(r.error){notice='Please sign in again.';return render()}
+    const still=load('driftking.cloud',null),data_=still&&still.dirty&&still.name===r.name?still.data:r.data;
+    save('driftking.cloud',{name:r.name,data:data_,dirty:data_!==r.data});enter(r.name,data_);
+  }catch(e){
+    if(account)return;
+    if(c){enter(c.name,c.data);cloudNote='Offline. Progress will be saved online later.'}else{notice='No connection to the server.';render()}
+  }
+}
+async function signOut(){
+  if(net.room)leaveRoom();
+  clearTimeout(saveTimer);await push();
+  if(load('driftking.cloud',{}).dirty){notice='Your latest progress is not saved online yet. Connect to the internet before signing out.';return render()}
+  rpc('dk_signout',{p_token:load('driftking.token',null)}).catch(()=>{});
+  try{localStorage.removeItem('driftking.token');localStorage.removeItem('driftking.cloud')}catch(e){}
+  account=null;raw={};notice='';go('signIn');
+}
+async function updateAccount(name,old,next){
+  if(busy)return;
+  busy=true;notice='Saving…';render();
+  try{
+    const r=await rpc('dk_update',{p_token:load('driftking.token',null),p_old:old,p_name:name.trim(),p_new:next});
+    if(r.error)notice=r.error;
+    else{account.name=data.name=r.name;persist();notice='Saved.'}
+  }catch(e){notice=e.message==='404'?'Changing the account is not set up on the server yet.':'No connection to the server.'}
+  busy=false;render();
 }
 /* ---------- Android: tell the player about a newer release ---------- */
 const BUILD=0,REPO='';   // filled in by GitHub when it builds
@@ -628,61 +689,87 @@ if(BUILD&&location.protocol==='file:'&&/Android/.test(navigator.userAgent))
     if(+String(r.tag_name).split('.').pop()>BUILD){update=true;if(state==='menu'&&screenName==='main')render()}
   }).catch(()=>{});
 const updateBtn=()=>update?btn('Update available: download',()=>{location.href='https://github.com/'+REPO+'/releases/latest/download/DriftKing.apk'},'big'):null;
+/* ---------- gifts from the developer: edit gifts.json on GitHub ---------- */
+let gifts=[],giftTime=0;
+function loadGifts(){
+  if(!REPO||Date.now()-giftTime<60000)return;giftTime=Date.now();
+  fetch('https://raw.githubusercontent.com/'+REPO+'/main/gifts.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{
+    gifts=Array.isArray(j.gifts)?j.gifts:[];if(state==='menu'&&screenName==='main')render();
+  }).catch(()=>{giftTime=0});
+}
+const myGifts=()=>gifts.filter(g=>g&&g.id&&!data.gifts.includes(g.id)&&(g.to==='all'||String(g.to).toLowerCase()===data.name.toLowerCase()));
+function claimGift(g){
+  if(data.gifts.includes(g.id))return;data.gifts.push(g.id);
+  data.money+=Math.max(0,Math.floor(+g.money||0));
+  const i=CARS.findIndex(c=>c.name===g.car);
+  if(i>=0){if(data.own.cars.includes(i))data.money+=CAR_PRICE[i];else data.own.cars.push(i)}
+  persist();render();
+}
+const giftCards=()=>myGifts().map(g=>el('div',{class:'box'},el('h3',{},'Gift for you'),
+  el('p',{},[g.message,g.money&&'$ '+fmt(+g.money||0),g.car].filter(Boolean).join(' · ')),btn('Claim gift',()=>claimGift(g),'opt')));
+/* ---------- chat in online rooms ---------- */
+let say=null,lastSay=0;const heard=new Map();
+const chatLog=el('div',{class:'log','aria-live':'polite'});
+const chatInput=el('input',{type:'text',maxlength:80,placeholder:'Message','aria-label':'Chat message'});
+const chatForm=el('form',{onsubmit:e=>{e.preventDefault();sendChat()}},chatInput,el('button',{type:'submit'},'Send'));
+const chatBox=el('div',{id:'chat'},chatLog,el('button',{type:'button',class:'tog',onclick:()=>{chatForm.hidden=!chatForm.hidden;if(!chatForm.hidden)chatInput.focus()}},'Chat'),chatForm);
+chatForm.hidden=true;chatBox.hidden=true;document.body.append(chatBox);
+function addChat(name,text){
+  chatLog.append(el('div',{},el('b',{},name+': '),text));
+  while(chatLog.children.length>30)chatLog.firstChild.remove();
+  chatLog.scrollTop=chatLog.scrollHeight;
+}
+function sendChat(){
+  const text=chatInput.value.trim().slice(0,80);
+  if(!text||!net.room||Date.now()-lastSay<1000)return;
+  lastSay=Date.now();say={id:Math.random().toString(36).slice(2,9),text};
+  addChat(data.name,text);chatInput.value='';sendPresence();
+  chatInput.blur();chatForm.hidden=true;
+}
+function readChat(){
+  for(const p of netPeers()){
+    if(p.sameTab)continue;
+    const m=p.presence.say,id=m?m.id:null,known=heard.has(p.peer);
+    if(known&&heard.get(p.peer)===id)continue;
+    heard.set(p.peer,id);   // whatever a newcomer said before we met them is not replayed
+    if(known&&m&&typeof m.text==='string')addChat(cleanName(p.presence.n),m.text.slice(0,80));
+  }
+}
+function resetChat(open){say=null;heard.clear();chatLog.textContent='';chatForm.hidden=true;chatBox.hidden=!open}
+addEventListener('keydown',e=>{if(e.code==='Enter'&&net.room&&!['INPUT','BUTTON'].includes(e.target.tagName)){e.preventDefault();chatForm.hidden=false;chatInput.focus()}});
 const title=()=>el('h1',{},'DRIFT ',el('span',{},'KING'));
 const exitBtn=()=>typeof PC!=='undefined'&&PC?btn('Exit game',()=>window.close(),'exit'):null;
+const credentials=(label,fn)=>{
+  let pw;const go_=()=>auth(fn,name.value,pw.input.value);
+  const name=onEnter(el('input',{type:'text',maxlength:16,placeholder:'User name','aria-label':'User name',autocapitalize:'off',spellcheck:'false'}),go_);
+  pw=pwBox('Password',go_);
+  return [name,pw.row,notice&&el('p',{class:'warn',role:'status'},notice),btn(label,go_,'go')];
+};
 const SCREENS={
-  players(){
-    if(!accounts.length)return SCREENS.newPlayer();
-    return [title(),el('h3',{},'Who is playing?'),
-      ...accounts.map(a=>{
-        const b=btn('',()=>{if(a.pin===null)return signIn(a);picked={a,del:false};notice='';go('pin')},'player');
-        b.append(badge(a.name),el('span',{},a.name),el('small',{},a.pin===null?'':'Password'));return b;
-      }),
-      el('div',{class:'menu'},btn('New player',()=>{notice='';go('newPlayer')}),btn('Remove a player',()=>{notice='';go('remove')}),exitBtn())];
+  signIn(){
+    return [title(),el('h3',{},'Sign in'),...credentials('Sign in','dk_signin'),
+      el('div',{class:'menu'},btn('Create account',()=>{notice='';go('signUp')}),exitBtn())];
   },
-  newPlayer(){
-    let name,pin;const make=()=>createAccount(name.value,pin.value);
-    name=onEnter(el('input',{type:'text',maxlength:16,placeholder:'User name','aria-label':'User name'}),make);
-    const pw=pwBox('Password (optional)',make);pin=pw.input;
-    return [title(),el('h3',{},'Create your account'),name,pw.row,notice&&el('p',{class:'warn'},notice),
-      el('p',{},'Cars, money, best scores and settings are saved to this account on this device.'),
-      btn('Create account',make,'go'),
-      el('div',{class:'menu'},accounts.length?btn('Back',()=>{notice='';go('players')}):null,exitBtn())];
-  },
-  remove(){
-    return [el('h2',{},'Remove a player'),el('p',{},'Pick the account to delete.'),
-      ...accounts.map(a=>{const b=btn('',()=>{picked={a,del:true};notice='';go('pin')},'player');b.append(badge(a.name),el('span',{},a.name));return b}),
-      btn('Back',()=>go('players'))];
-  },
-  pin(){
-    if(!picked)return SCREENS.players();
-    const {a,del}=picked;let pin=null;
-    const ok=()=>{
-      if(a.pin!==null&&pinHash(a.id,pin.value)!==a.pin){notice='Wrong PIN. Try again.';return render()}
-      del?removeAccount(a):signIn(a);
-    };
-    let pw=null;if(a.pin!==null){pw=pwBox('Password',ok);pin=pw.input}
-    return [el('h2',{},(del?'Delete ':'Hi, ')+a.name),
-      del&&el('p',{class:'warn'},'This erases their cars, money and best scores. It cannot be undone.'),
-      pw&&el('h3',{},'Enter your password'),pw&&pw.row,notice&&el('p',{class:'warn'},notice),
-      btn(del?'Delete account':'Sign in',ok,'go'),btn('Cancel',()=>{notice='';go('players')})];
+  signUp(){
+    return [title(),el('h3',{},'Create your account'),el('p',{},'Name: 3 to 16 letters, numbers or _. Password: at least 6 characters.'),...credentials('Create account','dk_signup'),
+      el('div',{class:'menu'},btn('I have an account',()=>{notice='';go('signIn')}),exitBtn())];
   },
   account(){
     const name=el('input',{type:'text',maxlength:16,value:data.name,'aria-label':'User name'});
-    let old,next;const go_=remove=>saveAccount(name.value,old?old.input.value:'',next.input.value,remove);
-    if(account.pin!==null)old=pwBox('Current password',()=>go_());
-    next=pwBox(account.pin===null?'Add a password (optional)':'New password (empty = keep)',()=>go_());
+    let old,next;const go_=()=>updateAccount(name.value,old.input.value,next.input.value);
+    old=pwBox('Current password',go_);next=pwBox('New password (empty = keep)',go_);
     return [header('My account'),
       el('div',{class:'box'},el('h3',{},'User name'),name),
-      el('div',{class:'box'},el('h3',{},'Password'),old&&old.row,next.row,old&&btn('Remove password',()=>go_(true))),
-      notice&&el('p',{class:'warn',role:'status'},notice),
-      btn('Save changes',()=>go_(),'go'),btn('Switch player',signOut)];
+      el('div',{class:'box'},el('h3',{},'Password'),old.row,next.row),
+      notice&&el('p',{class:'warn',role:'status'},notice),cloudNote&&el('p',{},cloudNote),
+      btn('Save changes',go_,'go'),btn('Sign out',signOut)];
   },
   main(){
     const c=CARS[data.car],m=MAPS[data.map];
     return [el('div',{class:'who'},badge(data.name),el('span',{class:'name'},data.name,wallet()),btn('Account',()=>{notice='';go('account')})),
       title(),el('p',{},c.name+' · '+m.name+' · best '+(data.best[m.id]||0).toLocaleString()),
       updateBtn(),
+      ...giftCards(),
       btn('Play',()=>go('maps'),'go'),
       el('div',{class:'menu'},btn('Race',()=>{data.mode='race';go('maps')}),btn('Online',()=>go('online')),btn('Garage',()=>go('garage')),
         btn('Settings',()=>{setBack='main';go('settings')}),btn('How to play',()=>go('howto')),exitBtn())];
@@ -794,13 +881,14 @@ function render(){
   panel.querySelectorAll('button[disabled]').forEach(b=>b.style.opacity=.5);
 }
 function go(name){
-  if(!account&&!['players','newPlayer','remove','pin'].includes(name))name='players';
+  if(name==='main')loadGifts();
+  if(!account&&!['signIn','signUp'].includes(name))name='signIn';
   if(screenName==='garage'&&name!=='garage'){view=null;trial=null;refreshCar()}
   if(screenName==='maps'&&name!=='maps'&&mapView!==null){mapView=null;if(MAP_!==MAPS[data.map]){buildMap(MAPS[data.map]);place(0)}}
   screenName=name;
   if(['main','maps','garage','howto'].includes(name)&&MAP_!==MAPS[data.map]){buildMap(MAPS[data.map]);place(0)}
   if(name==='results'||name==='over')$('play').hidden=true;
-  if(['players','newPlayer','remove','pin','main','maps','garage','howto','online','account'].includes(name)||(name==='settings'&&setBack==='main')){
+  if(['signIn','signUp','main','maps','garage','howto','online','account'].includes(name)||(name==='settings'&&setBack==='main')){
     if(state!=='menu'){state='menu';clearRacers();place(0);car.rotation.set(0,0,0);body.rotation.set(0,0,0);wheels.forEach(w=>w.pivot.rotation.y=0);flames.forEach(f=>f.visible=false)}
     $('play').hidden=true;
   }
@@ -1107,12 +1195,14 @@ async function joinRoom(code){
   try{
     net.room=await net.api.join('race-'+c);net.code=c;net.status='';
     let first=true;
-    net.off=net.room.onPeers(()=>{onNet(first);first=false},()=>{leaveRoom();net.status='Lost the connection to the room.';if(screenName==='online')render()});
+    resetChat(true);
+    net.off=net.room.onPeers(()=>{readChat();onNet(first);first=false},()=>{leaveRoom();net.status='Lost the connection to the room.';if(screenName==='online')render()});
     sendPresence();
   }catch(e){net.room=null;net.status='Could not join the room. Check your internet and try again.'}
   if(screenName==='online')render();
 }
 function leaveRoom(){
+  resetChat(false);
   net.off?.();try{net.room?.leave()?.catch?.(()=>{})}catch(e){}
   net.room=null;net.hostRace=null;net.status='';
   if(screenName==='online')render();
@@ -1121,7 +1211,7 @@ function sendPresence(){
   if(!net.room)return;
   const c=car_,m=modsFor(data.car),look={};
   for(const k of [...Object.keys(LOOK),'color','accent','rimColor','smoke','glow'])look[k]=m[k];
-  net.room.presence({n:data.name,c:data.car,m:look,x:+c.x.toFixed(2),z:+c.z.toFixed(2),h:+c.h.toFixed(3),v:+Math.hypot(c.vx,c.vz).toFixed(1),p:Math.round(prog),f:+finished.toFixed(2),rid:net.raceId,on:state!=='menu',
+  net.room.presence({say,n:data.name,c:data.car,m:look,x:+c.x.toFixed(2),z:+c.z.toFixed(2),h:+c.h.toFixed(3),v:+Math.hypot(c.vx,c.vz).toFixed(1),p:Math.round(prog),f:+finished.toFixed(2),rid:net.raceId,on:state!=='menu',
     race:net.hostRace&&{...net.hostRace,el:+((performance.now()-net.hostRace.at)/1000).toFixed(1),at:null}}).catch(()=>{});
 }
 function hostStart(){
@@ -1366,7 +1456,7 @@ function frame(now){
   renderer.render(scene,camera);
 }
 window.__dk={bots(level){data.level=level;laps=3;prog=0;setupBots();raceTime=0;while(raceTime<600&&racers.some(r=>!r.time)){raceTime+=1/60;prog=racers[2].prog;racers.forEach(r=>moveBot(r,1/60))}const t=racers.map(r=>Math.round(r.time));clearRacers();return t},net,get racers(){return racers},get prog(){return prog},get state(){return state},car:car_,data,MAPS,CARS,buildMap,refreshCar,get P(){return P},N,get score(){return score+pending}};
-buildMap(MAPS[data.map]);refreshCar();place(0);applySettings();go('players');connect();requestAnimationFrame(frame);
+buildMap(MAPS[data.map]);refreshCar();place(0);applySettings();go('signIn');connect();resume();requestAnimationFrame(frame);
 })();
 </script>
 
