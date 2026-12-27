@@ -86,6 +86,8 @@ h3{letter-spacing:0;text-transform:none;font-size:13px}
 .menu{display:grid;grid-template-columns:1fr 1fr;column-gap:12px;flex:none}
 .menu button{background:none;border:0;border-bottom:2px solid #f5f3ee22;border-radius:0;text-align:left;font-size:17px;padding:12px 8px}
 .menu button:hover,.menu button:focus-visible{background:var(--hot);color:#161200;border-bottom-color:var(--hot)}
+.menu .city{grid-column:1/-1;font-size:24px;text-align:center;padding:16px 8px;margin-bottom:4px;border:2px solid var(--hot);border-radius:6px;color:var(--hot)}
+.menu .city:hover,.menu .city:focus-visible{color:#161200}
 .menu .exit{color:#ff8078}
 .menu .exit:hover,.menu .exit:focus-visible{background:var(--bad);border-bottom-color:var(--bad);color:#fff}
 .who{display:flex;align-items:center;gap:10px;flex:none}
@@ -97,7 +99,7 @@ button.player span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis}
 button.player small{font:600 12px var(--body);color:var(--mute)}
 input[type=password]{font:600 15px var(--body);color:var(--fg);background:var(--panel);border:2px solid #f5f3ee2e;border-radius:4px;padding:9px 12px;user-select:text;-webkit-user-select:text}
 .warn{color:#ff8078}
-@media (max-height:500px){h1{font-size:34px}h1 span{display:inline;padding-left:.25em}.menu button{padding:8px;font-size:15px}.go{font-size:18px;padding:9px 24px}.badge{width:28px;height:28px;font-size:14px}}
+@media (max-height:500px){h1{font-size:34px}h1 span{display:inline;padding-left:.25em}.menu button{padding:8px;font-size:15px}.go{font-size:18px;padding:9px 24px}.menu .city{font-size:19px;padding:10px 8px}.badge{width:28px;height:28px;font-size:14px}}
 @media (prefers-reduced-motion:reduce){button{transition:none}}
 .pw{display:flex;gap:8px;flex:none}.pw input{flex:1;min-width:0}
 .eye{flex:none;width:48px;display:grid;place-items:center;padding:0}
@@ -678,17 +680,24 @@ function oldSave(){
 }
 const data=makeData({});
 let raw={},saveTimer=0,cloudNote='';
+// the sign-in is stored once per browser, so each tab remembers which one is its own
+let myToken=null;
+function mine(){
+  if(account&&load('driftking.token',null)!==myToken){clearTimeout(saveTimer);account=null;location.reload();return false}
+  return true;
+}
 async function rpc(fn,body,keep){
   const r=await fetch('https://'+new URL(SUPA.url).host+'/rest/v1/rpc/'+fn,{method:'POST',keepalive:!!keep,headers:{apikey:SUPA.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok)throw new Error(r.status);
   return r.json();
 }
 function persist(){
-  if(!account)return;
+  if(!account||!mine())return;
   save('driftking.cloud',{name:account.name,data:{...raw,...data},dirty:true});
   clearTimeout(saveTimer);saveTimer=setTimeout(push,1500);
 }
 async function push(keep){
+  if(!mine())return;
   const c=load('driftking.cloud',null),token=load('driftking.token',null);
   if(!c||!c.dirty||!token)return;
   try{
@@ -700,6 +709,7 @@ async function push(keep){
   }catch(e){cloudNote='Not saved online yet. It will retry.';clearTimeout(saveTimer);saveTimer=setTimeout(push,20000)}
 }
 addEventListener('pagehide',()=>push(true));
+addEventListener('storage',e=>{if(e.key==='driftking.token')mine()});
 const CAR_PRICE=[0,0,6000,30000,9000,5000,10000,14000,18000,22000,50000,12000];
 const MAP_PRICE=[0,4000,8000,12000,16000];
 const fmt=n=>Math.round(n).toLocaleString('en-US');
@@ -874,7 +884,7 @@ async function auth(fn,name,pass){
     const r=await rpc(fn,{p_name:name.trim(),p_pass:pass});
     if(r.error){notice=r.error}
     else{
-      save('driftking.token',r.token);
+      save('driftking.token',r.token);myToken=r.token;
       let cloud=r.data;
       const old=fn==='dk_signup'&&deviceSave(r.name);
       if(old){cloud=makeData(old);save('driftking.moved',true)}
@@ -887,6 +897,7 @@ async function auth(fn,name,pass){
 async function resume(){
   const token=load('driftking.token',null),c=load('driftking.cloud',null);
   if(!token)return;
+  myToken=token;
   notice='Signing you in…';render();
   try{
     if(c&&c.dirty)await push();
@@ -901,6 +912,7 @@ async function resume(){
   }
 }
 async function signOut(){
+  if(!mine())return;
   if(net.room)leaveRoom();
   clearTimeout(saveTimer);await push();
   if(load('driftking.cloud',{}).dirty){notice='Your latest progress is not saved online yet. Connect to the internet before signing out.';return render()}
@@ -909,6 +921,7 @@ async function signOut(){
   account=null;raw={};notice='';go('signIn');
 }
 async function updateAccount(name,old,next){
+  if(!mine())return;
   if(busy)return;
   busy=true;notice='Saving…';render();
   try{
@@ -992,6 +1005,7 @@ async function enterCity(){
   car_.x=Math.random()*40-20;car_.z=Math.random()*8-4;sendPresence();
 }
 function adopt(d){
+  if(!account||!mine())return;
   raw=d;data.money=d.money;data.own=d.own;
   if(!data.own.cars.includes(data.car)){data.car=data.own.cars[0];refreshCar()}
   save('driftking.cloud',{name:account.name,data:{...raw,...data},dirty:false});
@@ -999,6 +1013,7 @@ function adopt(d){
 async function trade(fn,body,done){
   try{
     await push();
+    if(!account||!mine())return;
     const r=await rpc(fn,{p_token:load('driftking.token',null),...body});
     if(r.error)tradeNote=r.error;else{if(r.data&&(r.data.tx||0)>(raw.tx||0))adopt(r.data);if(r.offers)offers=r.offers;if(done)tradeNote=done}
   }catch(e){tradeNote=e.message==='404'?'Trading is not set up on the server yet.':'No connection to the server.'}
@@ -1114,7 +1129,7 @@ const SCREENS={
       updateBtn(),
       ...giftCards(),
       btn('Play',()=>go('maps'),'go'),
-      el('div',{class:'menu'},btn('Online',()=>go('online')),btn('Free city',enterCity),btn('Garage',()=>go('garage')),
+      el('div',{class:'menu'},btn('Free city',enterCity,'city'),btn('Online',()=>go('online')),btn('Garage',()=>go('garage')),
         btn('Settings',()=>{setBack='main';go('settings')}),btn('How to play',()=>go('howto')),exitBtn())];
   },
   howto(){
@@ -1398,12 +1413,22 @@ function gridSlot(k){
 function toGrid(k){
   const g=gridSlot(k);place(g.i);car_.x+=NOR[g.i].x*g.lat;car_.z+=NOR[g.i].z*g.lat;prog=g.prog;
 }
+// floating name tag above a car
+function nameTag(name,col){
+  const cv=document.createElement('canvas');cv.width=512;cv.height=96;const x=cv.getContext('2d');
+  x.font='700 52px sans-serif';x.textAlign='center';x.textBaseline='middle';
+  const w=Math.min(500,x.measureText(name).width+44);
+  x.fillStyle='#0d0f14c0';x.fillRect(256-w/2,10,w,76);x.fillStyle=col;x.fillText(name,256,50,w-24);
+  const tag=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(cv),transparent:true,depthTest:false,depthWrite:false,fog:false}));
+  tag.scale.set(4.8,.9,1);tag.position.y=3.1;tag.renderOrder=10;return tag;
+}
 function makeRacer(ci,m,name){
   const group=new T.Group();scene.add(group);
   const rig=makeCar(CARS[ci],m,group);
-  return{group,rig,name,ci,x:0,z:0,h:0,v:0,prog:0,time:0,idx:0};
+  const tag=nameTag(name,'#ffffff');group.add(tag);
+  return{group,rig,tag,name,ci,x:0,z:0,h:0,v:0,prog:0,time:0,idx:0};
 }
-function dropRacer(r){scene.remove(r.group);freeObj(r.group)}
+function dropRacer(r){scene.remove(r.group);r.tag.material.map.dispose();freeObj(r.group)}
 function clearRacers(){racers.forEach(dropRacer);racers=[]}
 function speedProfile(aLat,top){
   const v=P.map((b,i)=>{
