@@ -202,11 +202,13 @@ function findLot(){
   }
   return LOT=null;
 }
-const ZONES={trade:{i:0,j:0,label:'TRADE PLAZA',btn:'Trade',col:'#ffd000'},market:{i:-1,j:0,label:'CAR MARKET',btn:'Market',col:'#2ee6d6'}};
-ZONES.race={i:0,j:-1,label:'RACE GATE',btn:'Race setup',col:'#ff3d8b'};
+const ZONES={trade:{i:1,j:1,label:'TRADE PLAZA',btn:'Trade',col:'#ffd000'},market:{i:-2,j:1,label:'CAR MARKET',btn:'Market',col:'#2ee6d6'}};
+ZONES.race={i:1,j:-2,label:'RACE GATE',btn:'Race setup',col:'#ff3d8b'};
 // half is how far from the block centre still counts: 18 is the painted square, 30 takes in the road around it
+ZONES.garage={i:-2,j:-2,label:'MOD GARAGE',btn:'Mod car',col:'#8b3dff'};
 const zoneAt=(x,z,half=18)=>Object.keys(ZONES).find(k=>Math.abs(x-ZONES[k].i*60-30)<half&&Math.abs(z-ZONES[k].j*60-30)<half)||null;
-let zone=null;
+let zone=null,inBay=false;
+const inGarageBay=(x,z)=>{const dx=x-ZONES.garage.i*60-30,dz=z-ZONES.garage.j*60-30;return Math.abs(dx)<16&&dz>9.5&&dz<15};
 const CITY={id:'city',name:'Free City',city:true,grip:1};
 /* ---------- street circuits: corners of each route on the city's road grid ---------- */
 const ROUTES=[
@@ -344,6 +346,17 @@ if(abs(rN.y)<.5){
       for(const s of [-1,1]){box(34,.32,.8,x,.12,z+s*16,lam(Z.col));box(.8,.32,34,x+s*16,.12,z,lam(Z.col))}
       // stalls along the far side, each with a seller
       if(spot==='race')for(let a=-12;a<=12;a+=2)for(let b=0;b<2;b++)box(2,.34,2,x+a,.13,z+b*2-1,lam((a/2+b)%2?0x111111:0xf2f2f2));
+      else if(spot==='garage'){
+        // three open workshop bays with a car lift in each
+        const wall=lam(0x2a2d38),steel=lam(0xb8bcc8),lift=lam(Z.col);
+        box(33,5,.6,x,2.7,z+15,wall);solids.push([x,z+15,16.5,.3]);
+        for(const s of [-16.2,-5.4,5.4,16.2]){box(.6,5,7,x+s,2.7,z+11.5,wall);solids.push([x+s,z+11.5,.3,3.5])}
+        box(34,.5,8,x,5.4,z+11.3,lam(0x3b3f4c,{transparent:true,opacity:.25,depthWrite:false}));box(34,.6,.3,x,5.4,z+7.3,lift);
+        for(const s of [-10.8,0,10.8]){
+          for(const t of [-2.6,2.6])box(.35,3.4,.35,x+s+t,1.9,z+11,steel);
+          box(4.4,.15,4,x+s,.34,z+11,lift);box(2,1.2,.8,x+s,.85,z+14.2,lam(0xd23b3b));
+        }
+      }
       else for(let k=-2;k<=2;k++){
         const px=x+k*6.5,pz=z+13;
         box(4.6,1.1,1.8,px,.8,pz,lam(0x8a6540));for(const s of [-2.1,2.1])box(.2,3,.2,px+s,1.7,pz+.7,lam(0x343842));
@@ -374,14 +387,14 @@ if(abs(rN.y)<.5){
   const people=sellers.map(([x,z])=>({x,z,ry:Math.PI}));
   for(let i=-3;i<3;i++)for(let j=-3;j<3;j++){
     const x=i*60+30,z=j*60+30;
-    if(zoneAt(x,z)&&zoneAt(x,z)!=='race')for(let k=0;k<6;k++)people.push({x:x+rnd()*24-12,z:z+6+rnd()*4,ry:rnd()*6});
+    if(zoneAt(x,z)&&zoneAt(x,z)!=='race'&&zoneAt(x,z)!=='garage')for(let k=0;k<6;k++)people.push({x:x+rnd()*24-12,z:z+6+rnd()*4,ry:rnd()*6});
     for(let k=0;k<5;k++)people.push({cx:x,cz:z,t:rnd()*146,v:(rnd()<.5?-1:1)*(1+rnd()),r:18.1+rnd()*.6});
   }
   const part=(g,y,colors)=>{const im=new T.InstancedMesh(g,lam(0xffffff),people.length),c=new T.Color();people.forEach((p,i)=>im.setColorAt(i,c.set(colors[i*7%colors.length])));im.userData.y=y;im.frustumCulled=false;world.add(im);return im};
   const parts=[part(new T.BoxGeometry(.45,.8,.3),.65,[0x2b3a55,0x333333,0x5a4632]),part(new T.BoxGeometry(.7,.85,.4),1.48,[0xd1495b,0x2a6f97,0xf2c230,0x3a7d44,0xeeeeee,0x6a4c93]),part(new T.SphereGeometry(.27,8,6),2.2,[0xf1c7a1,0xc68a62,0x8d5a3b,0xe0ac80])];
   const d=new T.Object3D();let clock_=0;
   // traffic: each car laps its own block in the right-hand lane, so two cars never cross
-  const traffic=[];
+  const traffic=[];world.userData.traffic=traffic;
   for(let i=-3;i<3;i++)for(let j=-3;j<3;j++)if(!MAP_.street&&(i+j*2+12)%3!==0)traffic.push({cx:i*60+30,cz:j*60+30,t:rnd()*200,v:8+rnd()*5,now:0,x:0,z:0,h:0});
   const paints=[0xd23b3b,0x2f6fd0,0xf2c230,0xe8e8ea,0x2f9a5a,0x2b2d33,0xe8742c],kinds=CARS.map(c=>c.model),cars=[],lamp=new T.MeshBasicMaterial({vertexColors:true,color:0xe8e8e0});
   kinds.forEach((name,k)=>{
@@ -472,9 +485,16 @@ if(abs(rN.y)<.5){
 }
 function cityTick(dt){
   world.userData.tick?.(dt);
-  const now=zoneAt(car_.x,car_.z);
-  if(now&&now!==zone)toast(ZONES[now].label,ZONES[now].col);
-  zone=now;$('tradeBtn').hidden=!zone;if(zone)$('tradeBtn').textContent=ZONES[zone].btn;
+  const now=zoneAt(car_.x,car_.z),bay=inGarageBay(car_.x,car_.z),entered=now&&now!==zone,parked=bay&&!inBay;
+  if(entered)toast(ZONES[now].label,ZONES[now].col);
+  zone=now;inBay=bay;
+  const show=zone&&(zone!=='garage'||bay);
+  $('tradeBtn').hidden=!show;if(show)$('tradeBtn').textContent=ZONES[zone].btn;
+  if(state!=='run')return;
+  if(parked)openCityGarage();
+  else if(entered&&now==='trade')openTrade();
+  else if(entered&&now==='market')openMarket();
+  else if(entered&&now==='race')openGate();
 }
 function solidHits(c){
   const R=1.4;
@@ -1422,7 +1442,7 @@ async function trade(fn,body,done){
 }
 setInterval(()=>{if(account&&net.room&&net.code==='city')trade('dk_inbox',{})},6000);
 function openTrade(){if(state==='run')togglePause();screenName='trade';tradeNote='';render();trade('dk_inbox',{})}
-$('tradeBtn').onclick=()=>zone==='market'?openMarket():zone==='race'?openGate():openTrade();
+$('tradeBtn').onclick=()=>zone==='garage'?openCityGarage():zone==='market'?openMarket():zone==='race'?openGate():openTrade();
 function soloStreet(){
   net.raceId='bots';buildMap(ROUTES[data.street]);applySettings();start('race');
 }
@@ -1461,6 +1481,8 @@ setInterval(()=>{
   }else net.gate=null;
   if(state==='run'&&left)toast('Race in '+left+' s · '+inside.length+' racers','#ff3d8b');
 },500);
+function openCityGarage(){if(state==='run')togglePause();screenName='garage';view=null;trial=null;garageTab='Paint';render()}
+function closeCityGarage(){view=null;trial=null;refreshCar();sendPresence();togglePause()}
 function openMarket(){if(state==='run')togglePause();screenName='market';render()}
 const told=new Set();
 setInterval(()=>{for(const o of offers)if(state==='run'&&mode==='city'&&!told.has(o.id)){told.add(o.id);toast(o.seller+' sent you an offer. Go to the Trade Plaza.','var(--hot)')}},2000);
@@ -1567,11 +1589,12 @@ const SCREENS={
     };
     const buyCar=()=>{if(pay(CAR_PRICE[i])){data.own.cars.push(i);data.car=i;persist();render()}};
     const buyMod=()=>{const t=trial;if(pay(t.price)){owned(i,t.k,m[t.k]);owned(i,t.k,t.v);m[t.k]=t.v;trial=null;persist();render()}};
-    return [header('Garage',net.room?'online':'main'),
+    const inCity=state==='pause';
+    return [inCity?el('div',{class:'row between'},el('h2',{},'Mod garage'),wallet()):header('Garage',net.room?'online':'main'),
       el('div',{class:'box'},el('h3',{},CARS[i].name+' · '+CARS[i].type),statBars(i)),
       mine&&el('div',{class:'tabs'},...Object.keys(tabs).map(t=>btn(t,()=>{garageTab=t;render()},'opt',garageTab===t))),
       el('div',{class:'stack'},...tabs[mine?garageTab:'Cars']()),
-      el('div',{class:'foot'},...(!mine?[buyBtn(CAR_PRICE[i],buyCar)]:trial?[el('p',{},'Previewing. Buy it to keep it.'),buyBtn(trial.price,buyMod)]:[btn(net.room?'Back to room':'Back',()=>go(net.room?'online':'main'),'go')]))];
+      el('div',{class:'foot'},...(!mine?[buyBtn(CAR_PRICE[i],buyCar),inCity&&btn('Back to city',closeCityGarage)]:trial?[el('p',{},'Previewing. Buy it to keep it.'),buyBtn(trial.price,buyMod),inCity&&btn('Back to city',closeCityGarage)]:[inCity?btn('Back to city',closeCityGarage,'go'):btn(net.room?'Back to room':'Back',()=>go(net.room?'online':'main'),'go')]))];
   },
   maps(){
     const sel=mapView??data.map,open=data.own.maps.includes(sel);
@@ -1636,15 +1659,16 @@ const SCREENS={
       PC&&btn('Exit game',()=>window.close(),'big'),
       btn('Restore default settings',()=>{Object.assign(S,DEFSET);persist();applySettings();render()})];
   },
-  pause(){return [el('h2',{},'Paused'),el('p',{},'Score '+score.toLocaleString()),btn('Resume',togglePause,'go'),mode!=='online'&&btn('Restart',()=>start(mode),'big'),
+  pause(){return [el('h2',{},'Paused'),el('p',{},'Score '+score.toLocaleString()),btn('Resume',togglePause,'go'),btn('Map',()=>{screenName='bigmap';render()},'big'),mode!=='online'&&btn('Restart',()=>start(mode),'big'),
     btn('Settings',()=>{setBack='pause';go('settings')},'big'),btn('Main menu',()=>go('main'),'big')]},
+  bigmap(){return [el('h2',{},'Map'),bigMap(),el('div',{class:'foot'},btn('Back',()=>{screenName='pause';render()},'go'))]},
   over(){return [el('h2',{},"Time's up"),el('p',{},overText),btn('Race again',()=>start(mode),'go'),btn('Change map',()=>go('maps'),'big'),btn('Garage',()=>go('garage'),'big'),btn('Main menu',()=>go('main'),'big')]}
 };
 function render(){
   const y=panel.scrollTop,same=panel.dataset.screen===screenName+garageTab;
   panel.replaceChildren(...SCREENS[screenName]().filter(Boolean));
   panel.dataset.screen=screenName+garageTab;panel.scrollTop=same?y:0;
-  panel.classList.toggle('wide',screenName==='maps');
+  panel.classList.toggle('wide',screenName==='maps'||screenName==='bigmap');
   panel.querySelectorAll('button[disabled]').forEach(b=>b.style.opacity=.5);
 }
 function go(name){
@@ -1711,6 +1735,8 @@ addEventListener('keydown',e=>{
   if(e.code==='Escape'||BIND[e.code]==='pause'){
     if(e.repeat)return;
     if(state==='run'||(state==='pause'&&screenName==='pause'))togglePause();
+    else if(state==='pause'&&screenName==='garage')closeCityGarage();
+    else if(screenName==='bigmap'){screenName='pause';render()}
     else if(screenName==='settings')go(setBack);
     else if(state==='menu')go('main');
     return;
@@ -1918,7 +1944,7 @@ function start(m,slot){
   if(m==='race'){toGrid(5);setupBots()}else if(m==='online')toGrid(slot||0);else{place(0);prog=0}
   skPos.fill(0);skGeo.attributes.position.needsUpdate=true;smoke.forEach(p=>{p.life=0;p.s.visible=false});
   clearInput();state='run';view=null;trial=null;mapView=null;refreshCar();screenName='run';$('ui').hidden=true;$('play').hidden=false;$('toast').style.opacity=0;
-  $('timer').hidden=m==='free'||m==='city';$('tradeBtn').hidden=true;zone=null;const b=data.best[MAP_.id];$('best').textContent=m==='attack'&&b?'BEST '+fmt(b):'';
+  $('timer').hidden=m==='free'||m==='city';$('tradeBtn').hidden=true;zone=null;inBay=false;const b=data.best[MAP_.id];$('best').textContent=m==='attack'&&b?'BEST '+fmt(b):'';
   initAudio();document.activeElement?.blur();if(isTouch)fullscreen();
   if(!countdown)toast('GO!','var(--hot)');
   skyAt=0;
@@ -2183,21 +2209,70 @@ function step(dt){
 
 /* ---------- map ---------- */
 const mx=$('map').getContext('2d');
-function drawMap(){
+// draws in world units; k is canvas pixels per world unit
+function drawWorld(g,k){
+  const dot=(x,z,col,r)=>{g.fillStyle=col;g.beginPath();g.arc(x,z,r/k,0,7);g.fill()};
   if(mode==='city'){
-    const k=260/400,at=v=>130+v*k;mx.clearRect(0,0,260,260);mx.fillStyle='#0d0f14cc';mx.fillRect(0,0,260,260);mx.fillStyle='#565b6b';
-    for(let i=-3;i<3;i++)for(let j=-3;j<3;j++)mx.fillRect(at(i*60+11),at(j*60+11),38*k,38*k);
-    for(const Z of Object.values(ZONES)){mx.fillStyle=Z.col;mx.fillRect(at(Z.i*60+11),at(Z.j*60+11),38*k,38*k)}
-    const dot=(x,z,col)=>{mx.fillStyle=col;mx.beginPath();mx.arc(at(x),at(z),6,0,7);mx.fill()};
-    for(const p of netPeers())if(!p.sameTab&&p.presence.rid==='city')dot(num(p.presence.x),num(p.presence.z),'#2ee6d6');
-    return dot(car_.x,car_.z,'#ffd000');
+    g.fillStyle='#2b2f3a';g.fillRect(-188,-188,376,376);g.fillStyle='#565b6b';
+    for(let i=-3;i<3;i++)for(let j=-3;j<3;j++)g.fillRect(i*60+11,j*60+11,38,38);
+    for(const Z of Object.values(ZONES)){g.fillStyle=Z.col;g.fillRect(Z.i*60+11,Z.j*60+11,38,38)}
+    for(const t of world.userData.traffic||[])dot(t.x,t.z,'#e8e8ea',3.5);
+    for(const p of netPeers())if(!p.sameTab&&p.presence.rid==='city')dot(num(p.presence.x),num(p.presence.z),'#2ee6d6',7);
+    return;
   }
-  const s=.45,c=130;mx.clearRect(0,0,260,260);
-  mx.beginPath();P.forEach((p,i)=>i?mx.lineTo(c-p.x*s,c-p.z*s):mx.moveTo(c-p.x*s,c-p.z*s));mx.closePath();
-  mx.strokeStyle='#ffffffaa';mx.lineWidth=8;mx.stroke();
-  if(LOT){mx.fillStyle='#ffffff55';mx.beginPath();[[-.5,HW],[.5,HW],[.5,LOT.far],[-.5,LOT.far]].forEach(([u,v])=>{const [x,z]=lotAt(u*LOT.L,v);mx.lineTo(c-x*s,c-z*s)});mx.fill()}
-  for(const r of racers){mx.fillStyle='#ff3d8b';mx.beginPath();mx.arc(c-r.x*s,c-r.z*s,7,0,7);mx.fill()}
-  mx.fillStyle='#ffcc1f';mx.beginPath();mx.arc(c-car_.x*s,c-car_.z*s,9,0,7);mx.fill();
+  g.beginPath();P.forEach((p,i)=>i?g.lineTo(p.x,p.z):g.moveTo(p.x,p.z));g.closePath();
+  g.strokeStyle='#ffffffaa';g.lineWidth=Math.max(HW*2,8/k);g.stroke();
+  if(LOT){g.fillStyle='#ffffff55';g.beginPath();[[-.5,HW],[.5,HW],[.5,LOT.far],[-.5,LOT.far]].forEach(([u,v])=>g.lineTo(...lotAt(u*LOT.L,v)));g.fill()}
+  for(const r of racers)dot(r.x,r.z,'#ff3d8b',7);
+}
+function arrow(g,x,y,a,r){
+  g.save();g.translate(x,y);g.rotate(a);g.beginPath();g.moveTo(0,-r*1.4);g.lineTo(r,r);g.lineTo(0,r*.45);g.lineTo(-r,r);g.closePath();
+  g.fillStyle='#ffcc1f';g.strokeStyle='#000';g.lineWidth=3;g.stroke();g.fill();g.restore();
+}
+const camFwd=new T.Vector3();
+// small map: you stay in the middle and the world turns so the way you look is up
+function drawMap(){
+  const c=130,k=1.1;
+  camera.getWorldDirection(camFwd);
+  const h=Math.hypot(camFwd.x,camFwd.z)>.35?Math.atan2(camFwd.x,camFwd.z):car_.h;
+  mx.clearRect(0,0,260,260);mx.save();
+  mx.beginPath();mx.arc(c,c,c,0,7);mx.clip();mx.fillStyle='#0d0f14cc';mx.fillRect(0,0,260,260);
+  mx.translate(c,c);mx.rotate(h);mx.scale(-k,-k);mx.translate(-car_.x,-car_.z);
+  drawWorld(mx,k);mx.restore();
+  // places that are off the map stay pinned on its rim
+  if(mode==='city')for(const Z of Object.values(ZONES)){
+    const dx=-(Z.i*60+30-car_.x)*k,dy=-(Z.j*60+30-car_.z)*k,x=dx*Math.cos(h)-dy*Math.sin(h),y=dx*Math.sin(h)+dy*Math.cos(h),d=Math.hypot(x,y);
+    if(d>c-12){mx.fillStyle=Z.col;mx.strokeStyle='#000';mx.lineWidth=3;mx.beginPath();mx.arc(c+x/d*(c-12),c+y/d*(c-12),10,0,7);mx.stroke();mx.fill()}
+  }
+  // radar: range rings and a turning sweep
+  mx.strokeStyle='#39ff5a44';mx.lineWidth=2;
+  for(const r of [45,90,c-2]){mx.beginPath();mx.arc(c,c,r,0,7);mx.stroke()}
+  const a=performance.now()/500%(Math.PI*2);
+  for(let n=0;n<8;n++){mx.fillStyle='rgba(57,255,90,'+(.2*(1-n/8))+')';mx.beginPath();mx.moveTo(c,c);mx.arc(c,c,c-2,a-(n+1)*.1,a-n*.1);mx.fill()}
+  // drivers out of range show as small dots on the rim
+  const far=mode==='city'?netPeers().filter(p=>!p.sameTab&&p.presence.rid==='city').map(p=>[num(p.presence.x),num(p.presence.z),'#2ee6d6']):racers.map(r=>[r.x,r.z,'#ff3d8b']);
+  for(const [px,pz,col] of far){
+    const dx=-(px-car_.x)*k,dy=-(pz-car_.z)*k,x=dx*Math.cos(h)-dy*Math.sin(h),y=dx*Math.sin(h)+dy*Math.cos(h),d=Math.hypot(x,y);
+    if(d>c-8){mx.fillStyle=col;mx.beginPath();mx.arc(c+x/d*(c-8),c+y/d*(c-8),6,0,7);mx.fill()}
+  }
+  arrow(mx,c,c,h-car_.h,11);
+}
+function bigMap(){
+  const size=900,c=size/2,cv=el('canvas',{width:size,height:size,role:'img','aria-label':'Map showing where you are'}),g=cv.getContext('2d');
+  const city=mode==='city',xs=P.map(p=>p.x),zs=P.map(p=>p.z);
+  const cx=city?0:(Math.min(...xs)+Math.max(...xs))/2,cz=city?0:(Math.min(...zs)+Math.max(...zs))/2;
+  const k=size/(city?390:Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...zs)-Math.min(...zs))+60);
+  const at=(x,z)=>[c-(x-cx)*k,c-(z-cz)*k];
+  g.fillStyle='#0d0f14';g.fillRect(0,0,size,size);
+  g.save();g.translate(c,c);g.scale(-k,-k);g.translate(-cx,-cz);drawWorld(g,k);g.restore();
+  if(city){
+    g.font='700 24px sans-serif';g.textAlign='center';g.lineWidth=6;g.strokeStyle='#000';g.fillStyle='#fff';
+    for(const Z of Object.values(ZONES)){const [x,y]=at(Z.i*60+30,Z.j*60+30);g.strokeText(Z.label,x,y+8);g.fillText(Z.label,x,y+8);
+      const m=Math.round(Math.hypot(Z.i*60+30-car_.x,Z.j*60+30-car_.z))+' m';g.strokeText(m,x,y+36);g.fillText(m,x,y+36)}
+  }
+  const [x,y]=at(car_.x,car_.z);arrow(g,x,y,-car_.h,15);
+  cv.style.cssText='width:100%;max-width:70vh;align-self:center;border-radius:12px;flex:none';
+  return cv;
 }
 
 /* ---------- loop ---------- */
@@ -2238,10 +2313,10 @@ function frame(now){
     if(p.life<=0)p.s.visible=false;
   }
 
-  const showroom=state==='menu';
+  const showroom=state==='menu'||(state==='pause'&&screenName==='garage');
   if(showroom){
     // turntable view, shifted so the car is not hidden behind the menu
-    const a=clock*.3,w=innerWidth,h=innerHeight,port=h>w,d=port?12:9.5;
+    const a=state==='pause'&&inBay?Math.PI+Math.sin(clock*.3)*.4:clock*.3,w=innerWidth,h=innerHeight,port=h>w,d=port?12:9.5;
     camPos.set(c.x+Math.sin(a)*d,3.4,c.z+Math.cos(a)*d);camera.position.copy(camPos);look.set(c.x,.8,c.z);camera.fov=port?62:45;snap=true;
     const pw=screenName==='maps'?0:panel.offsetWidth,ph=screenName==='maps'?0:panel.offsetHeight;
     camera.setViewOffset(w,h,port?0:-pw/2,port?ph/2:0,w,h);
